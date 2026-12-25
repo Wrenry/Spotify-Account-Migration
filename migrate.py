@@ -322,15 +322,15 @@ def run_export(client, args):
               "extras": {}}
 
     print("Reading followed artists...")
-    export["artists"] = [{"uri": a["uri"], "name": a.get("name")}
+    export["artists"] = [{"uri": a.get("uri"), "name": a.get("name")}
                          for a in client.pages("/me/following", {"type": "artist"})]
     print("Reading podcasts...")
-    export["shows"] = [{"uri": s["show"]["uri"], "name": s["show"].get("name")}
+    export["shows"] = [{"uri": s["show"].get("uri"), "name": s["show"].get("name")}
                        for s in client.pages("/me/shows", {}) if s.get("show")]
     for extra in args.include:
         path, key = EXTRAS[extra]
         print(f"Reading {extra}...")
-        export["extras"][extra] = [{"uri": s[key]["uri"], "name": s[key].get("name")}
+        export["extras"][extra] = [{"uri": s[key].get("uri"), "name": s[key].get("name")}
                                    for s in client.pages(path, {}) if s.get(key)]
 
     print("Reading the playlist list...")
@@ -379,6 +379,7 @@ def run_export(client, args):
     print(f"  {len(export['artists'])} artists, {len(export['shows'])} podcasts")
     for extra, items in export["extras"].items():
         print(f"  {len(items)} {extra}")
+    print_gone(export)
     lost = [(p["name"], i) for p in owned for i in p["items"] if not can_add(i)]
     if lost:
         print(f"  {len(lost)} playlist items can't be copied (local files or removed tracks):")
@@ -394,6 +395,25 @@ def run_export(client, args):
 def can_add(item):
     return (not item["local"] and
             (item["uri"] or "").startswith(("spotify:track:", "spotify:episode:")))
+
+
+def library_groups(export):
+    """(label, entries) for everything saved with /me/library, except playlists.
+
+    Spotify still lists saved things it has since removed, but without a URI.
+    Those can't be saved again, so they are left out here.
+    """
+    groups = [("artists", export["artists"]), ("podcasts", export["shows"]),
+              *export["extras"].items()]
+    return [(label, [e for e in entries if e["uri"]]) for label, entries in groups]
+
+
+def print_gone(export):
+    everything = [export["artists"], export["shows"], *export["extras"].values()]
+    for (label, usable), entries in zip(library_groups(export), everything, strict=True):
+        if len(usable) < len(entries):
+            print(f"  {len(entries) - len(usable)} of the {label} can't be copied: "
+                  "no longer on Spotify")
 
 
 def chunks(values, size):
@@ -543,9 +563,8 @@ def run_import(client, args):
         save()
 
     skipped = []
-    groups = [("artists", export["artists"]), ("podcasts", export["shows"])]
-    groups += [(name, export["extras"][name]) for name in export["extras"]]
-    for label, entries in groups:
+    print_gone(export)
+    for label, entries in library_groups(export):
         # Oldest first, so "recently added" ends up in roughly the same order.
         todo = [e for e in reversed(entries) if e["uri"] not in in_library]
         print(f"Adding {len(todo)} {label}...")
@@ -583,9 +602,8 @@ def run_verify(client, args):
         raise Stop("Nothing has been imported into this account yet.")
     problems = []
     followed = [p for p in export["playlists"] if not p["owned"]]
-    groups = [("artists", export["artists"]), ("podcasts", export["shows"])]
-    groups += list(export["extras"].items()) + [("followed playlists", followed)]
-    for label, entries in groups:
+    print_gone(export)
+    for label, entries in library_groups(export) + [("followed playlists", followed)]:
         missing = []
         for batch in chunks(entries, LIBRARY_BATCH):
             found = client.call("GET", "/me/library/contains",

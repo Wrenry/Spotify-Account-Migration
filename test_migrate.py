@@ -30,6 +30,7 @@ class FakeSpotify:
         self.playlists = {}
         self.faults = []        # (method, path regex, kind), each used once
         self.bad_uris = set()
+        self.gone = set()       # kinds with a saved entry Spotify has removed
         self.next_id = 0
         self.writes_to_old = 0
         self.login = "old"
@@ -75,7 +76,8 @@ class FakeSpotify:
         for name, key in (("shows", "show"), ("tracks", "track"), ("albums", "album"),
                           ("episodes", "episode")):
             if path == f"/me/{name}":
-                return page([{key: {"uri": u, "name": u}} for u in saved(key)], 50)
+                gone = [{key: {"uri": None, "name": None}}] * (key in self.gone and user == "old")
+                return page([{key: {"uri": u, "name": u}} for u in saved(key)] + gone, 50)
         if path == "/me/playlists" and method == "GET":
             return page([{k: v for k, v in self.playlists[p].items() if k != "entries"}
                          for p in me["playlists"]], 50)
@@ -251,6 +253,16 @@ class MigrationTest(unittest.TestCase):
         self.run_tool("export", "--include", "liked")
         self.run_tool("import")
         self.assertEqual(len([u for u in self.fake.users["new"]["library"] if ":track:" in u]), 60)
+
+    def test_saved_things_removed_from_spotify_are_skipped(self):
+        self.fake.users["old"]["library"] += [f"spotify:episode:{n}" for n in range(49)]
+        self.fake.gone = {"episode", "show"}
+        self.assertIn("1 of the episodes can't be copied",
+                      self.run_tool("export", "--include", "liked", "episodes"))
+        self.run_tool("import")
+        library = self.fake.users["new"]["library"]
+        self.assertEqual(len([u for u in library if ":episode:" in u]), 49)
+        self.run_tool("verify")
 
     def test_unclear_failures_do_not_duplicate(self):
         self.run_tool("export")
