@@ -1,0 +1,12 @@
+# Exported library, covers and import progress
+data/
+data*/
+export*.json
+import-*.json
+
+# Spotify app settings
+config.json
+.env*
+
+__pycache__/
+*.tmp
